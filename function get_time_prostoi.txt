@@ -1,0 +1,35 @@
+CREATE FUNCTION `get_time_prostoi` (oborudovanie_id INT, data_nachala_perioda DATE, data_konsa_perioda DATE) RETURNS DECIMAL(12,2) NOT DETERMINISTIC
+READS SQL DATA
+BEGIN
+	DECLARE p_time_prostoya DECIMAL(12,2);
+    DECLARE status_is_v_rabote_or_vipolneno INT;
+    DECLARE status_first VARCHAR(200);
+	IF data_konsa_perioda < data_nachala_perioda THEN
+		RETURN 0;
+    ELSE
+		SELECT DATE_ADD(data_konsa_perioda, INTERVAL 1 DAY) INTO data_konsa_perioda;
+        SELECT COUNT(*) INTO status_is_v_rabote_or_vipolneno FROM factory.audit 
+        INNER JOIN factory.zayavka_to ON audit.Sushnost_id = zayavka_to.Zayavka_to_id
+        INNER JOIN factory.grafic_to ON zayavka_to.grafic_to_Grafic_to_id = grafic_to.Grafic_to_id
+        WHERE audit.Sushnost = 'заявка' AND audit.Deistvie = 'изменение статуса' AND audit.Novoe_znachenie IN ('в работе', 'выполнена')
+        AND audit.`Data` >= data_nachala_perioda AND audit.`Data` <= data_konsa_perioda AND grafic_to.oborudovanie_Oborudovanie_id = oborudovanie_id;
+        IF (status_is_v_rabote_or_vipolneno = 0 AND 'в работе' IN
+			(SELECT Novoe_znachenie FROM factory.audit 
+			INNER JOIN factory.zayavka_to ON audit.Sushnost_id = zayavka_to.Zayavka_to_id
+			INNER JOIN factory.grafic_to ON zayavka_to.grafic_to_Grafic_to_id = grafic_to.Grafic_to_id
+			WHERE audit.Sushnost = 'заявка' AND audit.Deistvie = 'изменение статуса'
+			AND audit.`Data` < data_nachala_perioda  AND grafic_to.oborudovanie_Oborudovanie_id = oborudovanie_id) AND 'выполнена' NOT IN
+            (SELECT Novoe_znachenie FROM factory.audit 
+			INNER JOIN factory.zayavka_to ON audit.Sushnost_id = zayavka_to.Zayavka_to_id
+			INNER JOIN factory.grafic_to ON zayavka_to.grafic_to_Grafic_to_id = grafic_to.Grafic_to_id
+			WHERE audit.Sushnost = 'заявка' AND audit.Deistvie = 'изменение статуса'
+			AND audit.`Data` < data_nachala_perioda  AND grafic_to.oborudovanie_Oborudovanie_id = oborudovanie_id)) OR status_is_v_rabote_or_vipolneno > 0 THEN
+            SELECT COALESCE(SUM(GREATEST(0,TIMESTAMPDIFF(SECOND,GREATEST(date1, data_nachala_perioda),LEAST(COALESCE(date2, NOW()),data_konsa_perioda)))) / 3600.0,0)
+			INTO p_time_prostoya FROM factory.all_zayavki WHERE id = oborudovanie_id AND date1 < data_konsa_perioda AND COALESCE(date2, NOW()) > data_nachala_perioda;
+		ELSE 
+			RETURN 0;
+		END IF;
+
+		RETURN p_time_prostoya;
+    END IF;
+END
